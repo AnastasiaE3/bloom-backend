@@ -11,3 +11,4 @@ public class BloomBackendApplication {
 	}
 
 }
+//The main file that starts the entire backend. 

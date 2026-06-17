@@ -1,5 +1,7 @@
 package com.bloom.backend.controller;
 
+import com.bloom.backend.dto.NoteConverter;
+import com.bloom.backend.dto.NoteDTO;
 import com.bloom.backend.model.Note;
 import com.bloom.backend.repository.NoteRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -7,6 +9,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.Optional;
 
 @RestController
@@ -22,13 +26,14 @@ public class NoteController {
      * Retrieves a note for a specific date
      */
     @GetMapping
-    public ResponseEntity<?> getNoteByDate(@RequestParam String date) {
-        Optional<Note> note = noteRepository.findByDate(date);
-        if (note.isPresent()) {
-            return ResponseEntity.ok(note.get());
-        } else {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Note not found for date: " + date);
+    @ResponseBody
+    public ResponseEntity<NoteDTO> getNoteByDate(@RequestParam(required = false) String date) {
+        if (date == null || date.isEmpty()) {
+            return ResponseEntity.ok(new NoteDTO());
         }
+        Optional<Note> note = noteRepository.findByDate(date);
+        NoteDTO dto = note.map(NoteConverter::toDTO).orElse(new NoteDTO());
+        return ResponseEntity.ok(dto);
     }
     
     /**
@@ -36,26 +41,24 @@ public class NoteController {
      * Creates a new note or updates an existing note for a date
      */
     @PostMapping
-    public ResponseEntity<Note> createOrUpdateNote(@RequestBody Note note) {
-        if (note.getDate() == null || note.getDate().isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(null);
+    @ResponseBody
+    public ResponseEntity<NoteDTO> createOrUpdateNote(@RequestBody NoteDTO noteDTO) {
+        if (noteDTO == null || noteDTO.getDate() == null || noteDTO.getDate().isEmpty()) {
+            return ResponseEntity.ok(new NoteDTO());
         }
         
-        // Check if note for this date already exists
-        Optional<Note> existingNote = noteRepository.findByDate(note.getDate());
-        
+        Optional<Note> existingNote = noteRepository.findByDate(noteDTO.getDate());
+        Note note;
         if (existingNote.isPresent()) {
-            // Update existing note
-            Note noteToUpdate = existingNote.get();
-            noteToUpdate.setContent(note.getContent());
-            Note savedNote = noteRepository.save(noteToUpdate);
-            return ResponseEntity.ok(savedNote);
+            note = existingNote.get();
+            note.setContent(noteDTO.getContent());
         } else {
-            // Create new note
-            Note newNote = new Note(note.getDate(), note.getContent());
-            Note savedNote = noteRepository.save(newNote);
-            return ResponseEntity.status(HttpStatus.CREATED).body(savedNote);
+            note = new Note(noteDTO.getDate(), noteDTO.getContent());
         }
+        
+        Note savedNote = noteRepository.save(note);
+        NoteDTO resultDTO = NoteConverter.toDTO(savedNote);
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
@@ -63,13 +66,12 @@ public class NoteController {
      * Deletes a note by ID
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteNote(@PathVariable Long id) {
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> deleteNote(@PathVariable Long id) {
         Optional<Note> note = noteRepository.findById(id);
         if (note.isPresent()) {
             noteRepository.deleteById(id);
-            return ResponseEntity.ok("Note deleted successfully");
-        } else {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Note not found with id: " + id);
         }
+        return ResponseEntity.ok(Collections.emptyMap());
     }
 }

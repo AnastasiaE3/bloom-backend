@@ -1,5 +1,7 @@
 package com.bloom.backend.controller;
 
+import com.bloom.backend.dto.AppointmentConverter;
+import com.bloom.backend.dto.AppointmentDTO;
 import com.bloom.backend.model.Appointment;
 import com.bloom.backend.repository.AppointmentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -7,8 +9,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/appointments")
@@ -23,9 +28,16 @@ public class AppointmentController {
      * Retrieves all appointments for a specific date
      */
     @GetMapping
-    public ResponseEntity<List<Appointment>> getAppointmentsByDate(@RequestParam String date) {
+    @ResponseBody
+    public ResponseEntity<List<AppointmentDTO>> getAppointmentsByDate(@RequestParam(required = false) String date) {
+        if (date == null || date.isEmpty()) {
+            return ResponseEntity.ok(Collections.emptyList());
+        }
         List<Appointment> appointments = appointmentRepository.findByDate(date);
-        return ResponseEntity.ok(appointments);
+        List<AppointmentDTO> dtos = appointments.stream()
+            .map(AppointmentConverter::toDTO)
+            .collect(Collectors.toList());
+        return ResponseEntity.ok(dtos);
     }
     
     /**
@@ -33,15 +45,18 @@ public class AppointmentController {
      * Creates a new appointment
      */
     @PostMapping
-    public ResponseEntity<Appointment> createAppointment(@RequestBody Appointment appointment) {
-        if (appointment.getDate() == null || appointment.getDate().isEmpty() ||
-            appointment.getTitle() == null || appointment.getTitle().isEmpty() ||
-            appointment.getStartTime() == null || appointment.getStartTime().isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(null);
+    @ResponseBody
+    public ResponseEntity<AppointmentDTO> createAppointment(@RequestBody AppointmentDTO appointmentDTO) {
+        if (appointmentDTO == null || appointmentDTO.getDate() == null || appointmentDTO.getDate().isEmpty() ||
+            appointmentDTO.getTitle() == null || appointmentDTO.getTitle().isEmpty() ||
+            appointmentDTO.getTime() == null || appointmentDTO.getTime().isEmpty()) {
+            return ResponseEntity.ok(new AppointmentDTO());
         }
         
+        Appointment appointment = AppointmentConverter.toEntity(appointmentDTO);
         Appointment savedAppointment = appointmentRepository.save(appointment);
-        return ResponseEntity.status(HttpStatus.CREATED).body(savedAppointment);
+        AppointmentDTO resultDTO = AppointmentConverter.toDTO(savedAppointment);
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
@@ -49,23 +64,28 @@ public class AppointmentController {
      * Updates an existing appointment
      */
     @PutMapping("/{id}")
-    public ResponseEntity<?> updateAppointment(@PathVariable Long id, @RequestBody Appointment appointmentDetails) {
+    @ResponseBody
+    public ResponseEntity<AppointmentDTO> updateAppointment(@PathVariable Long id, @RequestBody AppointmentDTO appointmentDTO) {
         Optional<Appointment> appointmentOptional = appointmentRepository.findById(id);
-        
         if (!appointmentOptional.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Appointment not found with id: " + id);
+            return ResponseEntity.ok(new AppointmentDTO());
         }
         
         Appointment appointment = appointmentOptional.get();
-        appointment.setDate(appointmentDetails.getDate());
-        appointment.setTitle(appointmentDetails.getTitle());
-        appointment.setStartTime(appointmentDetails.getStartTime());
-        appointment.setReminderWeekBefore(appointmentDetails.isReminderWeekBefore());
-        appointment.setReminderDayBefore(appointmentDetails.isReminderDayBefore());
-        appointment.setReminder30MinBefore(appointmentDetails.isReminder30MinBefore());
+        if (appointmentDTO != null) {
+            appointment.setDate(appointmentDTO.getDate());
+            appointment.setTitle(appointmentDTO.getTitle());
+            appointment.setStartTime(appointmentDTO.getTime());
+            if (appointmentDTO.getReminders() != null) {
+                appointment.setReminderWeekBefore(appointmentDTO.getReminders().isWeek());
+                appointment.setReminderDayBefore(appointmentDTO.getReminders().isDay());
+                appointment.setReminder30MinBefore(appointmentDTO.getReminders().isMin30());
+            }
+        }
         
         Appointment updatedAppointment = appointmentRepository.save(appointment);
-        return ResponseEntity.ok(updatedAppointment);
+        AppointmentDTO resultDTO = AppointmentConverter.toDTO(updatedAppointment);
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
@@ -73,14 +93,12 @@ public class AppointmentController {
      * Deletes an appointment
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteAppointment(@PathVariable Long id) {
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> deleteAppointment(@PathVariable Long id) {
         Optional<Appointment> appointment = appointmentRepository.findById(id);
-        
-        if (!appointment.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Appointment not found with id: " + id);
+        if (appointment.isPresent()) {
+            appointmentRepository.deleteById(id);
         }
-        
-        appointmentRepository.deleteById(id);
-        return ResponseEntity.ok("Appointment deleted successfully");
+        return ResponseEntity.ok(Collections.emptyMap());
     }
 }

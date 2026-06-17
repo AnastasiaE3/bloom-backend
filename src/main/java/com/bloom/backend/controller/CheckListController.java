@@ -1,5 +1,8 @@
 package com.bloom.backend.controller;
 
+import com.bloom.backend.dto.CheckListConverter;
+import com.bloom.backend.dto.CheckListDTO;
+import com.bloom.backend.dto.CheckListItemRequestDTO;
 import com.bloom.backend.model.CheckList;
 import com.bloom.backend.model.CheckListItem;
 import com.bloom.backend.repository.CheckListRepository;
@@ -9,8 +12,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/lists")
@@ -28,9 +34,16 @@ public class CheckListController {
      * Retrieves all lists with their items for a specific date
      */
     @GetMapping
-    public ResponseEntity<List<CheckList>> getListsByDate(@RequestParam String date) {
+    @ResponseBody
+    public ResponseEntity<List<CheckListDTO>> getListsByDate(@RequestParam(required = false) String date) {
+        if (date == null || date.isEmpty()) {
+            return ResponseEntity.ok(Collections.emptyList());
+        }
         List<CheckList> lists = checkListRepository.findByDate(date);
-        return ResponseEntity.ok(lists);
+        List<CheckListDTO> dtos = lists.stream()
+            .map(CheckListConverter::toDTO)
+            .collect(Collectors.toList());
+        return ResponseEntity.ok(dtos);
     }
     
     /**
@@ -38,14 +51,17 @@ public class CheckListController {
      * Creates a new checklist
      */
     @PostMapping
-    public ResponseEntity<CheckList> createList(@RequestBody CheckList checkList) {
-        if (checkList.getDate() == null || checkList.getDate().isEmpty() ||
-            checkList.getName() == null || checkList.getName().isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(null);
+    @ResponseBody
+    public ResponseEntity<CheckListDTO> createList(@RequestBody CheckListDTO checkListDTO) {
+        if (checkListDTO == null || checkListDTO.getDate() == null || checkListDTO.getDate().isEmpty() ||
+            checkListDTO.getName() == null || checkListDTO.getName().isEmpty()) {
+            return ResponseEntity.ok(new CheckListDTO());
         }
         
+        CheckList checkList = CheckListConverter.toEntity(checkListDTO);
         CheckList savedCheckList = checkListRepository.save(checkList);
-        return ResponseEntity.status(HttpStatus.CREATED).body(savedCheckList);
+        CheckListDTO resultDTO = CheckListConverter.toDTO(savedCheckList);
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
@@ -53,15 +69,13 @@ public class CheckListController {
      * Deletes a checklist and all its items
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteList(@PathVariable Long id) {
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> deleteList(@PathVariable Long id) {
         Optional<CheckList> checkList = checkListRepository.findById(id);
-        
-        if (!checkList.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("CheckList not found with id: " + id);
+        if (checkList.isPresent()) {
+            checkListRepository.deleteById(id);
         }
-        
-        checkListRepository.deleteById(id);
-        return ResponseEntity.ok("CheckList deleted successfully");
+        return ResponseEntity.ok(Collections.emptyMap());
     }
     
     /**
@@ -69,42 +83,62 @@ public class CheckListController {
      * Adds an item to a checklist
      */
     @PostMapping("/{id}/items")
-    public ResponseEntity<?> addItemToList(@PathVariable Long id, @RequestBody CheckListItem item) {
+    @ResponseBody
+    public ResponseEntity<CheckListDTO.CheckListItemDTO> addItemToList(@PathVariable Long id, 
+                                                                         @RequestBody CheckListItemRequestDTO itemRequest) {
         Optional<CheckList> checkList = checkListRepository.findById(id);
-        
         if (!checkList.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("CheckList not found with id: " + id);
+            return ResponseEntity.ok(new CheckListDTO.CheckListItemDTO());
         }
-        
-        if (item.getContent() == null || item.getContent().isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Item content cannot be empty");
+        if (itemRequest == null || itemRequest.getText() == null || itemRequest.getText().isEmpty()) {
+            return ResponseEntity.ok(new CheckListDTO.CheckListItemDTO());
         }
         
         CheckList list = checkList.get();
+        CheckListItem item = new CheckListItem();
+        item.setContent(itemRequest.getText());
+        item.setChecked(false);
         item.setCheckList(list);
         CheckListItem savedItem = checkListItemRepository.save(item);
         list.addItem(savedItem);
         
-        return ResponseEntity.status(HttpStatus.CREATED).body(savedItem);
+        CheckListDTO.CheckListItemDTO resultDTO = new CheckListDTO.CheckListItemDTO(
+            savedItem.getId(),
+            savedItem.getContent(),
+            savedItem.isChecked()
+        );
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
      * PUT /api/lists/items/{id}
-     * Toggles the checkbox status of an item
+     * Toggles the checkbox status of an item or updates checked status
      */
     @PutMapping("/items/{id}")
-    public ResponseEntity<?> toggleItemCheckbox(@PathVariable Long id) {
+    @ResponseBody
+    public ResponseEntity<CheckListDTO.CheckListItemDTO> updateItemCheckbox(@PathVariable Long id, 
+                                                                             @RequestBody CheckListItemRequestDTO itemRequest) {
         Optional<CheckListItem> item = checkListItemRepository.findById(id);
-        
         if (!item.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("CheckListItem not found with id: " + id);
+            return ResponseEntity.ok(new CheckListDTO.CheckListItemDTO());
+        }
+        CheckListItem checkListItem = item.get();
+        
+        // If checked status is provided, use it; otherwise toggle
+        if (itemRequest != null && itemRequest.getChecked() != null) {
+            checkListItem.setChecked(itemRequest.getChecked());
+        } else {
+            checkListItem.setChecked(!checkListItem.isChecked());
         }
         
-        CheckListItem checkListItem = item.get();
-        checkListItem.setChecked(!checkListItem.isChecked());
         CheckListItem updatedItem = checkListItemRepository.save(checkListItem);
         
-        return ResponseEntity.ok(updatedItem);
+        CheckListDTO.CheckListItemDTO resultDTO = new CheckListDTO.CheckListItemDTO(
+            updatedItem.getId(),
+            updatedItem.getContent(),
+            updatedItem.isChecked()
+        );
+        return ResponseEntity.ok(resultDTO);
     }
     
     /**
@@ -112,14 +146,12 @@ public class CheckListController {
      * Deletes an item from a checklist
      */
     @DeleteMapping("/items/{id}")
-    public ResponseEntity<?> deleteItem(@PathVariable Long id) {
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> deleteItem(@PathVariable Long id) {
         Optional<CheckListItem> item = checkListItemRepository.findById(id);
-        
-        if (!item.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("CheckListItem not found with id: " + id);
+        if (item.isPresent()) {
+            checkListItemRepository.deleteById(id);
         }
-        
-        checkListItemRepository.deleteById(id);
-        return ResponseEntity.ok("CheckListItem deleted successfully");
+        return ResponseEntity.ok(Collections.emptyMap());
     }
 }
